@@ -1,3 +1,4 @@
+import {governanceDefaults, DocumentLibrary, Announcements, ComplianceView, EvidenceRegister, ComplianceSummary} from './GovernanceV11.jsx';
 /**
  * منصة حوكمة وإدارة البيانات الداخلية | مكتب إدارة البيانات
  * ملف React واحد متكامل ومستقل (Self-contained) جاهز للوضع مباشرة في: src/DMOPlatform.jsx
@@ -254,6 +255,7 @@ const RACI_MATRIX = [
 ];
 
 const INITIAL_STATE = {
+  governance: governanceDefaults,
   settings: {
     entityName: '',
   },
@@ -2664,9 +2666,7 @@ function TasksView({
                             onUpdateTask(task.id, {
                               status: 'بانتظار اعتماد المكتب',
                               evidenceNote:
-                                evidenceDrafts[task.id] ||
-                                task.evidenceNote ||
-                                'تم الإنجاز ورفع الطلب لاعتماد مكتب إدارة البيانات.',
+                                evidenceDrafts[task.id] || task.evidenceNote,
                             })
                           }
                           className="px-3 py-1.5 rounded-lg bg-[#0F3D3E] text-white text-xs font-bold hover:bg-[#1B6B68]"
@@ -2682,9 +2682,7 @@ function TasksView({
                           onUpdateTask(task.id, {
                             status: 'مكتمل',
                             evidenceNote:
-                              evidenceDrafts[task.id] ||
-                              task.evidenceNote ||
-                              'تم التحقق والاعتماد من مكتب إدارة البيانات.',
+                              evidenceDrafts[task.id] || task.evidenceNote,
                           })
                         }
                         className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 flex items-center gap-1"
@@ -4381,7 +4379,10 @@ function EvidenceView({ state, entityName }) {
     status: d.status,
   }));
 
+  const taskRecords = state.tasks.filter(t=>t.evidenceNote).map(t=>({category:'دليل مهمة',ref:t.id,title:t.title,department:t.department,actor:t.evidenceNote,date:t.dueDate,status:t.status}));
+  const registerRecords = (state.governance?.evidence||[]).map(e=>({category:'سجل الأدلة',ref:e.id,title:e.title,department:e.department,actor:e.reviewer||e.fileName||e.url,date:e.date,status:e.status}));
   const allEvidence = [
+    ...taskRecords, ...registerRecords,
     ...ackRecords,
     ...sharingRecords,
     ...preLaunchRecords,
@@ -4609,6 +4610,7 @@ function loadInitialState() {
     return {
       ...INITIAL_STATE,
       ...parsed,
+      governance: {...governanceDefaults, ...(parsed.governance || {})},
       settings: {
         ...INITIAL_STATE.settings,
         ...(parsed.settings || {}),
@@ -4629,6 +4631,7 @@ const NAV_GROUPS = [
   {
     title: 'المرحلة 1 — الأساس القوي',
     items: [
+      { id: 'compliance', label: 'سجل الالتزام والامتثال', icon: ClipboardCheck, roles: ['dmo'] },
       { id: 'policies', label: 'السياسات وإطار الحوكمة', icon: BookOpen, roles: ['dmo', 'departments', 'leadership'] },
       { id: 'tasks', label: 'مهام الإدارات', icon: ClipboardCheck, roles: ['dmo', 'departments'] },
       { id: 'assets', label: 'دليل الأصول والملاك', icon: Database, roles: ['dmo', 'departments', 'leadership'] },
@@ -4647,7 +4650,7 @@ const NAV_GROUPS = [
     items: [
       { id: 'exceptions', label: 'سجل الاستثناءات المؤقتة', icon: AlertTriangle, roles: ['dmo', 'departments', 'leadership'] },
       { id: 'decisions', label: 'قرارات لجنة الحوكمة', icon: Gavel, roles: ['dmo', 'leadership'] },
-      { id: 'evidence', label: 'حزمة الأدلة الشاملة', icon: FolderArchive, roles: ['dmo', 'leadership'] },
+      { id: 'evidence', label: 'سجل الأدلة وحزمة التقارير', icon: FolderArchive, roles: ['dmo', 'departments', 'leadership'] },
     ],
   },
   {
@@ -4682,6 +4685,12 @@ export default function DMOPlatform() {
     }, 3600);
   };
 
+  const updateGovernance = (key, value) => setState(prev => ({...prev, governance: {...prev.governance,[key]:value}}));
+  const navigate = (tab) => {
+    if (NAV_GROUPS.flatMap(g=>g.items).some(i=>i.id===tab && i.roles.includes(role))) setActiveTab(tab);
+    else showToast('هذه الصفحة غير متاحة لهذا الدور','info');
+  };
+  const gov = state.governance;
   // Policies handlers
   const handleSavePolicy = (doc) => {
     setState((prev) => {
@@ -4746,6 +4755,10 @@ export default function DMOPlatform() {
   };
 
   const handleUpdateTask = (taskId, patch) => {
+    const t = state.tasks.find(x=>x.id===taskId);
+    if ((patch.status==='بانتظار اعتماد المكتب' || patch.status==='مكتمل') && !(patch.evidenceNote||'').trim() && !(state.governance?.evidence||[]).some(e=>e.taskId===taskId && e.status==='مقبول')) { showToast('أضف دليل التنفيذ قبل الإرسال أو الاعتماد','info'); return; }
+    if (patch.status==='مكتمل' && t?.status!=='بانتظار اعتماد المكتب') { showToast('يجب إرسال المهمة لاعتماد المكتب أولاً','info'); return; }
+
     setState((prev) => ({
       ...prev,
       tasks: prev.tasks.map((t) => (t.id === taskId ? { ...t, ...patch } : t)),
@@ -5036,16 +5049,20 @@ export default function DMOPlatform() {
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1400px] w-full mx-auto">
           <div className="no-print mb-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900" role="note">نسخة تجريبية ببيانات افتراضية فقط — لا تُدخل بيانات فعلية أو حساسة. التعديلات تُحفظ في متصفحك فقط.</div>
           {activeTab === 'dashboard' && (
-            <DashboardView
+            <div className="space-y-5"><div className={role==='departments'?'':'grid lg:grid-cols-2 gap-5'}>
+              <Announcements items={gov.announcements} role={role} activeDept={activeDept} onChange={v=>updateGovernance('announcements',v)} notify={showToast}/>
+              {role!=='departments'&&<ComplianceSummary requirements={gov.requirements} evidence={gov.evidence} role={role} onNavigate={navigate}/>}
+            </div><DashboardView
               state={state}
               departments={DEPARTMENTS}
               role={role}
               activeDept={activeDept}
-              onNavigate={setActiveTab}
-            />
+              onNavigate={navigate}
+            /></div>
           )}
+          {activeTab === 'compliance' && role==='dmo' && <ComplianceView requirements={gov.requirements} evidence={gov.evidence} catalog={gov.catalog} policies={state.policies} tasks={state.tasks} departments={DEPARTMENTS} onChange={v=>updateGovernance('requirements',v)} notify={showToast} onCreateTask={handleAddTask}/>}
           {activeTab === 'policies' && (
-            <PoliciesView
+            <DocumentLibrary docs={gov.catalog} role={role} activeDept={activeDept} onChange={v=>updateGovernance('catalog',v)} notify={showToast} legacy={<PoliciesView
               policies={state.policies}
               departments={DEPARTMENTS}
               entityName={state.settings.entityName}
@@ -5055,9 +5072,9 @@ export default function DMOPlatform() {
               onAcknowledge={handleAcknowledge}
               onAskQuestion={handleAskQuestion}
               onAnswerQuestion={handleAnswerQuestion}
-              onNavigate={setActiveTab}
+              onNavigate={navigate}
               showToast={showToast}
-            />
+            />}/>
           )}
           {activeTab === 'tasks' && (
             <TasksView
@@ -5126,7 +5143,7 @@ export default function DMOPlatform() {
             />
           )}
           {activeTab === 'evidence' && (
-            <EvidenceView state={state} entityName={state.settings.entityName} />
+            <EvidenceRegister evidence={gov.evidence} requirements={gov.requirements} catalog={gov.catalog} policies={state.policies} tasks={state.tasks} departments={DEPARTMENTS} role={role} activeDept={activeDept} onChange={v=>updateGovernance('evidence',v)} notify={showToast} legacy={<EvidenceView state={state} entityName={state.settings.entityName} />}/>
           )}
           {activeTab === 'settings' && (
             <SettingsView
